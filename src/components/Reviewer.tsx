@@ -276,19 +276,23 @@ export function Reviewer({ name }: { name: string }) {
     };
   }, []);
 
-  // 🎉 Tüm veri ayıklanınca kutlama — her cihazda bir kez (önizleme: adres sonuna ?kutlama)
+  // 🎉 Tüm veri ayıklanınca adres /?kutlama olur ve kutlama açılır (sayfa her açıldığında).
+  // Kapatılınca bu sayfa oturumunda tekrar açılmaz. Önizleme: adres sonuna ?kutlama.
   const [celebrate, setCelebrate] = useState(false);
+  const celebrationDismissed = useRef(false);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has("kutlama")) setCelebrate(true);
   }, []);
   useEffect(() => {
-    if (!isAllDone(progress)) return;
-    const key = `segswipe.celebrated.${progress!.totalSamples}`;
-    if (localStorage.getItem(key)) return;
-    localStorage.setItem(key, "1");
+    if (!isAllDone(progress) || celebrationDismissed.current) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("kutlama")) {
+      window.history.replaceState(null, "", url.pathname + "?kutlama" + url.hash);
+    }
     setCelebrate(true);
   }, [progress]);
   const closeCelebration = useCallback(() => {
+    celebrationDismissed.current = true;
     setCelebrate(false);
     const url = new URL(window.location.href);
     if (url.searchParams.has("kutlama")) {

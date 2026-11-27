@@ -234,7 +234,7 @@ Ekibe **site adresini** ve **ekip şifresini** gönder. Her kişi:
 - Kart, görüntü **ve** maske ikisi de yüklenmeden gösterilmez ve oylanamaz (dönen simge görünür). Bir dosya gelmezse otomatik tekrar denenir; yine olmazsa kartta **Tekrar dene** ve **Atla (oy vermeden)** düğmeleri çıkar.
 - Yeni bir sürüm yayınlandığında açık sayfalar bunu fark edip kendini yeniler (bekleyen oy varsa önce o gönderilir).
 - **🏆 Sıralama** (`L`): kim kaç oy verdi, iyi/kötü/emin değil dağılımı, son oy zamanı, şu an aktif kişi sayısı ve ekip ilerlemesi; 15 saniyede bir canlı güncellenir. Bilgisayarda sağda sabit durur, telefonda sağdan kayarak açılır.
-- **🎉 Kutlama:** bütün örnekler ayıklandığında (bkz. `EXPECTED_SAMPLES`) herkesin ekranında konfeti patlar ve dans eden bir GIF çıkar; her cihazda bir kez gösterilir, ✕ / **Kapat** / `Esc` ile kapanır. Önizlemek için adresin sonuna `?kutlama` ekle (ör. `https://SITEN.vercel.app/?kutlama`).
+- **🎉 Kutlama:** bütün örnekler ayıklandığında (bkz. `EXPECTED_SAMPLES`) adres otomatik olarak `/?kutlama` olur, herkesin ekranında konfeti patlar ve dans eden bir GIF çıkar. Sayfa her açıldığında gösterilir; ✕ / **Kapat** / `Esc` ile kapatılınca o oturumda tekrar açılmaz. Önizlemek için adresin sonuna `?kutlama` ekle (ör. `https://SITEN.vercel.app/?kutlama`).
 - Bir örnek ekrana gelince 2 dakika o kişiye ayrılır; sayfa açık kaldıkça bu süre otomatik uzar. Sayfayı kapatan kişinin örnekleri 2 dakika sonra başkasına geçer. **çıkış** düğmesi kilitleri hemen bırakır.
 - Kartın üstünde "2. oy" yazıyorsa o örneğe daha önce başka biri bakmış demektir. İkinci oylar önce verilir ki örnekler çabuk tamamlansın.
 
