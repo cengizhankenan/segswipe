@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SampleCard, type SampleCardHandle } from "./SampleCard";
 import { Legend, ViewControls, shortName, useViewSettings } from "./ViewControls";
+import { Leaderboard } from "./Leaderboard";
 import { ApiError, api, fmt } from "./api";
 import type { ClientSample, Label, Progress, QueueResponse, UndoResponse } from "@/lib/types";
 
@@ -18,6 +19,18 @@ export function Reviewer({ name }: { name: string }) {
   const [topReady, setTopReady] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [historyLen, setHistoryLen] = useState(0);
+  // Sıralama paneli: geniş ekranda varsayılan açık, telefonda kapalı; tercih hatırlanır
+  const [lbOpen, setLbOpen] = useState(false);
+  useEffect(() => {
+    const saved = localStorage.getItem("segswipe.leaderboard");
+    setLbOpen(saved === null ? window.matchMedia("(min-width: 1100px)").matches : saved === "1");
+  }, []);
+  const toggleLb = useCallback(() => {
+    setLbOpen((o) => {
+      localStorage.setItem("segswipe.leaderboard", o ? "0" : "1");
+      return !o;
+    });
+  }, []);
   const view = useViewSettings();
 
   const topRef = useRef<SampleCardHandle>(null);
@@ -233,8 +246,8 @@ export function Reviewer({ name }: { name: string }) {
   );
 
   // Klavye kısayolları
-  const keys = useRef({ undo, toggleMask: view.toggleMask });
-  keys.current = { undo, toggleMask: view.toggleMask };
+  const keys = useRef({ undo, toggleMask: view.toggleMask, toggleLb });
+  keys.current = { undo, toggleMask: view.toggleMask, toggleLb };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -247,6 +260,7 @@ export function Reviewer({ name }: { name: string }) {
       else if (e.key === "ArrowUp") topRef.current?.fly("unsure");
       else if (k === "z" && !e.altKey && !e.shiftKey) keys.current.undo();
       else if (k === "m" && !e.ctrlKey && !e.metaKey) keys.current.toggleMask();
+      else if (k === "l" && !e.ctrlKey && !e.metaKey) keys.current.toggleLb();
       else if (e.key === "0" || e.key === "Escape") topRef.current?.resetZoom();
       else return;
       e.preventDefault();
@@ -273,6 +287,14 @@ export function Reviewer({ name }: { name: string }) {
             <span className="who-name">{name}</span>
             <span className="who-exit">çıkış</span>
           </button>
+          <button
+            className={`lb-toggle${lbOpen ? " active" : ""}`}
+            onClick={toggleLb}
+            aria-pressed={lbOpen}
+            title="Sıralama (L)"
+          >
+            🏆<span className="lb-toggle-text"> Sıralama</span>
+          </button>
           <div className="stats">
             <Stat label="Benim oyum" value={progress ? fmt(progress.myVotes) : "–"} />
             <Stat label="Bana kalan" value={progress ? fmt(progress.remainingForMe) : "–"} />
@@ -295,6 +317,8 @@ export function Reviewer({ name }: { name: string }) {
         </div>
       </header>
 
+      <div className="app-body">
+      <div className="app-main">
       <main className="deck">
         {!loaded || (queue.length === 0 && pending > 0) ? (
           <div className="deck-message">
@@ -392,10 +416,18 @@ export function Reviewer({ name }: { name: string }) {
           </button>
         </div>
         <p className="hint">
-          <kbd>←</kbd> kötü · <kbd>→</kbd> iyi · <kbd>↑</kbd> emin değilim · <kbd>Z</kbd> geri al · <kbd>M</kbd> maske ·
+          <kbd>←</kbd> kötü · <kbd>→</kbd> iyi · <kbd>↑</kbd> emin değilim · <kbd>Z</kbd> geri al · <kbd>M</kbd> maske · <kbd>L</kbd> sıralama ·
           çift tık / tekerlek: yakınlaştır
         </p>
       </footer>
+      </div>
+      {lbOpen && (
+        <>
+          <div className="lb-backdrop" onClick={toggleLb} aria-hidden />
+          <Leaderboard me={name} onClose={toggleLb} />
+        </>
+      )}
+      </div>
 
       {toast && (
         <div className="toast" role="status">
