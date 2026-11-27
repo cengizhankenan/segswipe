@@ -122,12 +122,13 @@ begin
   -- Süresi dolmuş kilitleri temizle
   delete from public.assignments where assigned_at < v_cutoff;
 
-  -- Bu kullanıcının hâlâ geçerli kilitlerini tazele (oylanmış / kapanmış olanları at)
+  -- Bu kullanıcının hâlâ geçerli kilitlerini tazele (oylanmış / kapanmış / oyu dolmuş olanları at)
   delete from public.assignments a
    using public.samples s
    where a.sample_id = s.id
      and a.reviewer = p_reviewer
      and (s.final_label is not null
+          or s.vote_count >= p_required
           or exists (select 1 from public.votes v where v.sample_id = s.id and v.reviewer = p_reviewer));
 
   update public.assignments set assigned_at = now() where reviewer = p_reviewer;

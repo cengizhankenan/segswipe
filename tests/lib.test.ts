@@ -56,3 +56,21 @@ describe("session", () => {
     expect(normalizeName("x".repeat(41))).toBeNull();
   });
 });
+
+import { isAllDone } from "@/lib/types";
+
+describe("isAllDone (kutlama koşulu)", () => {
+  const base = { myVotes: 0, remainingForMe: 0, totalVotes: 0, requiredVotes: 2 };
+  it("tüm örnekler tamamlanınca true", () => {
+    expect(isAllDone({ ...base, totalSamples: 10, completedSamples: 10, expectedSamples: 0 })).toBe(true);
+  });
+  it("eksik varsa ya da hiç örnek yoksa false", () => {
+    expect(isAllDone({ ...base, totalSamples: 10, completedSamples: 9, expectedSamples: 0 })).toBe(false);
+    expect(isAllDone({ ...base, totalSamples: 0, completedSamples: 0, expectedSamples: 0 })).toBe(false);
+    expect(isAllDone(null)).toBe(false);
+  });
+  it("yükleme bitmeden (EXPECTED_SAMPLES'a ulaşılmadan) kutlanmaz", () => {
+    expect(isAllDone({ ...base, totalSamples: 13665, completedSamples: 13665, expectedSamples: 20329 })).toBe(false);
+    expect(isAllDone({ ...base, totalSamples: 20329, completedSamples: 20329, expectedSamples: 20329 })).toBe(true);
+  });
+});

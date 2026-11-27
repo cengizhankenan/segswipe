@@ -40,6 +40,10 @@ export const env = {
   get requiredVotes() {
     return intEnv("REQUIRED_VOTES", 2, 1, 5);
   },
+  /** Beklenen toplam örnek sayısı (yükleme bitmeden "hepsi bitti" kutlaması patlamasın). 0 = kontrol yok */
+  get expectedSamples() {
+    return intEnv("EXPECTED_SAMPLES", 0, 0, 10_000_000);
+  },
   get lockSeconds() {
     return intEnv("LOCK_SECONDS", 120, 15, 3600);
   },

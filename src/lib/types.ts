@@ -24,6 +24,14 @@ export interface Progress {
   completedSamples: number;
   totalVotes: number;
   requiredVotes: number;
+  /** EXPECTED_SAMPLES (0 = ayarlanmamış) */
+  expectedSamples: number;
+}
+
+/** Tüm veri ayıklandı mı? (yüklenmesi beklenen örnekler de dahil) */
+export function isAllDone(p: Progress | null | undefined): boolean {
+  if (!p || p.totalSamples <= 0) return false;
+  return p.completedSamples >= p.totalSamples && p.totalSamples >= p.expectedSamples;
 }
 
 export interface QueueResponse {

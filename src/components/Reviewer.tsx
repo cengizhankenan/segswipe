@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SampleCard, type SampleCardHandle } from "./SampleCard";
 import { Legend, ViewControls, shortName, useViewSettings } from "./ViewControls";
 import { Leaderboard } from "./Leaderboard";
+import { Celebration } from "./Celebration";
 import { ApiError, api, fmt } from "./api";
-import type { ClientSample, Label, Progress, QueueResponse, UndoResponse } from "@/lib/types";
+import { isAllDone, type ClientSample, type Label, type Progress, type QueueResponse, type UndoResponse } from "@/lib/types";
 
 const HEARTBEAT_MS = 45_000; // kilitleri tazele (LOCK_SECONDS'tan kısa olmalı)
 const IDLE_RETRY_MS = 20_000; // "bitti" ekranında yeni örnek var mı diye bak
@@ -275,6 +276,27 @@ export function Reviewer({ name }: { name: string }) {
     };
   }, []);
 
+  // 🎉 Tüm veri ayıklanınca kutlama — her cihazda bir kez (önizleme: adres sonuna ?kutlama)
+  const [celebrate, setCelebrate] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("kutlama")) setCelebrate(true);
+  }, []);
+  useEffect(() => {
+    if (!isAllDone(progress)) return;
+    const key = `segswipe.celebrated.${progress!.totalSamples}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+    setCelebrate(true);
+  }, [progress]);
+  const closeCelebration = useCallback(() => {
+    setCelebrate(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("kutlama")) {
+      url.searchParams.delete("kutlama");
+      window.history.replaceState(null, "", url.toString());
+    }
+  }, []);
+
   const canUndo = historyLen > 0 || (progress?.myVotes ?? 0) > 0;
   const teamPct = progress && progress.totalSamples > 0 ? progress.completedSamples / progress.totalSamples : 0;
 
@@ -429,6 +451,14 @@ export function Reviewer({ name }: { name: string }) {
       )}
       </div>
 
+      {celebrate && (
+        <Celebration
+          onClose={closeCelebration}
+          totalSamples={progress?.totalSamples}
+          totalVotes={progress?.totalVotes}
+        />
+      )}
+
       {toast && (
         <div className="toast" role="status">
           {toast}
@@ -455,7 +485,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function Done({ progress, onRetry }: { progress: Progress | null; onRetry: () => void }) {
   const waiting = progress ? progress.remainingForMe : 0;
-  const allDone = !!progress && progress.completedSamples >= progress.totalSamples;
+  const allDone = isAllDone(progress);
   return (
     <div className="deck-message done">
       <div className="done-icon">{allDone ? "🎉" : "✅"}</div>
@@ -467,7 +497,11 @@ function Done({ progress, onRetry }: { progress: Progress | null; onRetry: () =>
             : "Sana düşen tüm örnekleri bitirdin"}
       </h2>
       {!allDone && waiting === 0 && (
-        <p className="muted">Kalan örnekler diğer ekip üyelerinin oyunu bekliyor.</p>
+        <p className="muted">
+          {progress && progress.expectedSamples > progress.totalSamples
+            ? "Yeni örnekler henüz yükleniyor; yüklendikçe burada belirecek."
+            : "Kalan örnekler diğer ekip üyelerinin oyunu bekliyor."}
+        </p>
       )}
       {progress && (
         <p>

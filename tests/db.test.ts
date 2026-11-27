@@ -125,6 +125,15 @@ describe("claim_samples", () => {
     expect(await claim("veli", 1, 1, 120)).toEqual([1]);
   });
 
+  it("elde tutulan örnek başkalarınca tamamlanırsa artık verilmez", async () => {
+    await seed(1);
+    expect(await claim("ali", 3, 2)).toEqual([1]);
+    // ali'nin kilidi dururken (ör. süresi dolup başkalarına geçmiş) iki kişi oyladı
+    await vote(1, "veli", "good");
+    await vote(1, "ayse", "good");
+    expect(await claim("ali", 3, 2)).toEqual([]);
+  });
+
   it("admin kararı verilmiş örnek kuyruktan çıkar", async () => {
     await seed(1);
     await q("select set_final_label(1, 'bad', 'admin')");

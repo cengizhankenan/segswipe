@@ -54,5 +54,6 @@ export async function getProgress(reviewer: string): Promise<Progress> {
     completedSamples: Number(p.completed_samples),
     totalVotes: Number(p.total_votes),
     requiredVotes: env.requiredVotes,
+    expectedSamples: env.expectedSamples,
   };
 }
