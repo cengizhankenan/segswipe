@@ -164,6 +164,20 @@ def main() -> None:
             print(f"Temiz data.yaml: {out / 'data.yaml'}")
 
         if args.mode in ("symlink", "copy"):
+            # masks/<klasör> içeriğini klasör başına bir kez tara (her kare için glob çok yavaş)
+            mask_index: dict[str, dict[str, list[Path]]] = {}
+
+            def masks_for(rel_dir: str, stem: str) -> list[Path]:
+                if rel_dir not in mask_index:
+                    idx: dict[str, list[Path]] = {}
+                    d = data_dir / "masks" / rel_dir
+                    if d.is_dir():
+                        for f in d.iterdir():
+                            if f.suffix == ".png":
+                                idx.setdefault(f.name.split("_", 1)[0], []).append(f)
+                    mask_index[rel_dir] = idx
+                return mask_index[rel_dir].get(stem, [])
+
             n = 0
             for rel, b in bucket_by_rel.items():
                 if b == "pending":
@@ -172,10 +186,8 @@ def main() -> None:
                 place(data_dir / "images" / f"{rel}.jpg", base / "images" / f"{rel}.jpg", args.mode)
                 place(data_dir / "labels" / f"{rel}.txt", base / "labels" / f"{rel}.txt", args.mode)
                 rel_dir, stem = rel.rsplit("/", 1) if "/" in rel else ("", rel)
-                mdir = data_dir / "masks" / rel_dir
-                if mdir.is_dir():
-                    for m in mdir.glob(f"{stem}_*.png"):
-                        place(m, base / "masks" / rel_dir / m.name, args.mode)
+                for m in masks_for(rel_dir, stem):
+                    place(m, base / "masks" / rel_dir / m.name, args.mode)
                 n += 1
             print(f"{n} örnek {args.mode} ile {', '.join(b for b in BUCKETS if b != 'pending')} klasörlerine ayrıldı")
     elif args.mode != "list":

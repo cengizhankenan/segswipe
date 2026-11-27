@@ -131,11 +131,13 @@ class Supabase:
     def rpc_all(self, fn: str, args: dict, page: int = 1000) -> Iterator[dict]:
         start = 0
         while True:
+            # Not: POST /rpc çağrılarında Range başlığı yok sayılıyor → limit/offset parametresi kullan
             r = self._req(
                 "POST",
                 f"{self.url}/rest/v1/rpc/{fn}",
+                params={"limit": page, "offset": start},
                 json=args,
-                headers={"Range-Unit": "items", "Range": f"{start}-{start + page - 1}", "Content-Type": "application/json"},
+                headers={"Content-Type": "application/json"},
             )
             self._check(r, f"rpc {fn}")
             rows = r.json()
