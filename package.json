@@ -1,0 +1,33 @@
+{
+  "name": "segswipe",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "db:start": "npx -y supabase@latest start -x gotrue,realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor",
+    "db:stop": "npx -y supabase@latest stop",
+    "db:schema": "docker exec -i supabase_db_segswipe psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q < supabase/schema.sql"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "jose": "^6.2.18",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "pg": "^8.23.1",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
+}

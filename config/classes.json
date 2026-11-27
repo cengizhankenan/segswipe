@@ -1,0 +1,8 @@
+{
+  "_aciklama": "Sınıf listesi. upload_dataset.py maskeleri bu renklerle boyar, arayüz lejantı da buradan okur. Sıra = çizim sırası (sonraki üstte).",
+  "classes": [
+    { "id": 0, "name": "gate",     "label": "Kapı",       "color": "#FFB300" },
+    { "id": 1, "name": "gate_leg", "label": "Kapı bacağı", "color": "#FF1744" },
+    { "id": 2, "name": "divider",  "label": "Ayırıcı",    "color": "#D500F9" }
+  ]
+}

@@ -1,0 +1,13 @@
+# Vercel'e gönderilmeyecekler
+.env
+.env.*
+!.env.example
+node_modules
+.next
+fake_dataset
+results
+scripts/.venv
+scripts/__pycache__
+supabase/.temp
+supabase/.branches
+*.tsbuildinfo

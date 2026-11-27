@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.env
+.env.local
+.env*.local
+.vercel
+scripts/.venv/
+__pycache__/
+fake_dataset/
+results/
+supabase/.temp/
+supabase/.branches/
+.env*
+!.env.example

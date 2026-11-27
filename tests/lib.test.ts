@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { decideSwipe, swipeIntensity } from "@/lib/swipe";
+import { csvCell, formatVotes } from "@/lib/csv";
+import { normalizeName, passwordMatches, signSession, verifySession } from "@/lib/session";
+
+const card = { width: 400, height: 500, vx: 0, vy: 0 };
+
+describe("decideSwipe", () => {
+  it("eşik geçilmezse null (karta geri otur)", () => {
+    expect(decideSwipe({ ...card, dx: 50, dy: 0 })).toBeNull();
+    expect(decideSwipe({ ...card, dx: -60, dy: 10 })).toBeNull();
+  });
+  it("sağ = iyi, sol = kötü, yukarı = emin değilim", () => {
+    expect(decideSwipe({ ...card, dx: 200, dy: 10 })).toBe("good");
+    expect(decideSwipe({ ...card, dx: -200, dy: -20 })).toBe("bad");
+    expect(decideSwipe({ ...card, dx: 10, dy: -200 })).toBe("unsure");
+  });
+  it("hızlı fiske kısa mesafede de tetikler", () => {
+    expect(decideSwipe({ ...card, dx: 60, dy: 0, vx: 1.2 })).toBe("good");
+    expect(decideSwipe({ ...card, dx: 0, dy: -60, vy: -1.2 })).toBe("unsure");
+  });
+  it("ters yönde fiske tetiklemez; aşağı kaydırma tetiklemez", () => {
+    expect(decideSwipe({ ...card, dx: 60, dy: 0, vx: -1.2 })).toBeNull();
+    expect(decideSwipe({ ...card, dx: 20, dy: 300 })).toBeNull();
+  });
+  it("renk yoğunluğu 0..1", () => {
+    expect(swipeIntensity(0, 0, 400, 500)).toEqual({ label: null, amount: 0 });
+    expect(swipeIntensity(-1000, 0, 400, 500)).toEqual({ label: "bad", amount: 1 });
+  });
+});
+
+describe("csv", () => {
+  it("özel karakterleri ve formül enjeksiyonunu kaçışlar", () => {
+    expect(csvCell('a,"b"')).toBe('"a,""b"""');
+    expect(csvCell("=HYPERLINK()")).toBe("'=HYPERLINK()");
+    expect(csvCell(null)).toBe("");
+    expect(formatVotes({ veli: "bad", ali: "good" })).toBe("ali:good|veli:bad");
+  });
+});
+
+describe("session", () => {
+  const secret = "test-secret-1234567890";
+  it("imzalı cookie doğrulanır, rol karışmaz, kurcalanan reddedilir", async () => {
+    const t = await signSession({ role: "reviewer", name: "Ayşe" }, secret, 60);
+    expect(await verifySession(t, secret, "reviewer")).toEqual({ role: "reviewer", name: "Ayşe" });
+    expect(await verifySession(t, secret, "admin")).toBeNull();
+    expect(await verifySession(t, "baska-secret-1234567890", "reviewer")).toBeNull();
+    expect(await verifySession(t.slice(0, -2) + "xx", secret, "reviewer")).toBeNull();
+  });
+  it("şifre karşılaştırma ve isim normalizasyonu", () => {
+    expect(passwordMatches("abc", "abc")).toBe(true);
+    expect(passwordMatches("abd", "abc")).toBe(false);
+    expect(passwordMatches(undefined, "abc")).toBe(false);
+    expect(normalizeName("  Ali   Veli ")).toBe("Ali Veli");
+    expect(normalizeName("   ")).toBeNull();
+    expect(normalizeName("x".repeat(41))).toBeNull();
+  });
+});
