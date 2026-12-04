@@ -32,6 +32,10 @@ export const env = {
   get adminPassword() {
     return required("ADMIN_PASSWORD");
   },
+  /** Karar yetkilisi isimleriyle giriş şifresi; verilmezse ADMIN_PASSWORD kullanılır */
+  get authorityPassword() {
+    return process.env.AUTHORITY_PASSWORD?.trim() || required("ADMIN_PASSWORD");
+  },
   get sessionSecret() {
     const s = required("SESSION_SECRET");
     if (s.length < 16) throw new Error("SESSION_SECRET en az 16 karakter olmalı");

@@ -14,9 +14,9 @@
     "db:schema": "docker exec -i supabase_db_segswipe psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q < supabase/schema.sql"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.2",
-    "jose": "^6.2.18",
-    "next": "^16.4.6",
+    "@supabase/supabase-js": "^2.120.0",
+    "jose": "^6.2.19",
+    "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1"

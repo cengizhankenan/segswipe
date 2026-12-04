@@ -56,6 +56,8 @@ beforeAll(async () => {
   for (const role of ["anon", "authenticated", "service_role"]) {
     await admin.query(`do $$ begin create role ${role} nologin; exception when duplicate_object then null; end $$`);
   }
+  // Supabase'de service_role BYPASSRLS'lidir; düz Postgres'te de aynısı olsun (RLS'li tablolar için)
+  await admin.query("alter role service_role bypassrls");
   await admin.end();
 
   pool = new Pool({ connectionString: dbUrl(DB_NAME), max: 30 });
@@ -429,5 +431,126 @@ describe("yetkiler (anon anahtarı sızsa bile)", () => {
       await c.query("rollback");
       c.release();
     }
+  });
+});
+
+describe("is_authority_reviewer", () => {
+  beforeEach(async () => {
+    await q("truncate authority_reviewers");
+    await q("insert into authority_reviewers values ('cengizhan')");
+  });
+  const check = async (name: string) =>
+    (await q<{ r: boolean }>("select is_authority_reviewer($1) r", [name]))[0].r;
+
+  it("listedeki isim için (birebir ya da farklı harf büyüklüğüyle) true döner", async () => {
+    expect(await check("cengizhan")).toBe(true);
+    expect(await check("Cengizhan")).toBe(true);
+    expect(await check("CENGIZHAN")).toBe(true);
+  });
+
+  it("listede olmayan isim için false döner", async () => {
+    expect(await check("ali")).toBe(false);
+    expect(await check("cengizhan ")).toBe(false);
+    expect(await check("")).toBe(false);
+  });
+});
+
+describe("login_blocked / record_login_failure", () => {
+  beforeEach(() => q("truncate login_failures"));
+  const blocked = async (key: string) => (await q<{ b: boolean }>("select login_blocked($1) b", [key]))[0].b;
+  const fail = (key: string, n = 1) =>
+    Promise.all(Array.from({ length: n }, () => q("select record_login_failure($1)", [key])));
+
+  it("9 hatalı denemede engellenmez, 10'da engellenir", async () => {
+    await fail("team:1.2.3.4", 9);
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4");
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+  });
+
+  it("anahtarlar birbirinden bağımsızdır", async () => {
+    await fail("team:1.2.3.4", 10);
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+    expect(await blocked("admin:1.2.3.4")).toBe(false);
+    expect(await blocked("team:5.6.7.8")).toBe(false);
+  });
+
+  it("pencereden eski hatalar sayılmaz", async () => {
+    await q(
+      "insert into login_failures (key, at) select 'team:1.2.3.4', now() - interval '20 minutes' from generate_series(1, 10)",
+    );
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4", 9);
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4");
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+  });
+
+  it("p_max ve p_window_seconds parametreleri uygulanır", async () => {
+    await fail("team:1.2.3.4", 3);
+    const [a] = await q<{ b: boolean }>("select login_blocked('team:1.2.3.4', 3) b");
+    expect(a.b).toBe(true);
+    await q("update login_failures set at = now() - interval '2 minutes'");
+    const [b] = await q<{ b: boolean }>("select login_blocked('team:1.2.3.4', 3, 60) b");
+    expect(b.b).toBe(false);
+  });
+
+  it("record_login_failure 1 günden eski kayıtları siler", async () => {
+    await q("insert into login_failures (key, at) values ('eski', now() - interval '2 days')");
+    await q("insert into login_failures (key, at) values ('yarim', now() - interval '2 hours')");
+    await fail("yeni");
+    const keys = (await q<{ key: string }>("select key from login_failures order by key")).map((r) => r.key);
+    expect(keys).toEqual(["yarim", "yeni"]);
+  });
+});
+
+describe("yetkiler: giriş sınırı ve yetkili fonksiyonları", () => {
+  async function asRole<T>(role: string, fn: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query(`set local role ${role}`);
+      return await fn(c);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  }
+
+  it("anon rolü login_failures tablosunu okuyamaz", async () => {
+    await asRole("anon", async (c) => {
+      await expect(c.query("select * from login_failures")).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  it.each([
+    ["is_authority_reviewer('x')"],
+    ["login_blocked('x')"],
+    ["record_login_failure('x')"],
+  ])("anon rolü %s çağıramaz", async (call) => {
+    await asRole("anon", async (c) => {
+      await expect(c.query(`select ${call}`)).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  it("service_role bu fonksiyonları çağırabilir", async () => {
+    await asRole("service_role", async (c) => {
+      expect((await c.query("select is_authority_reviewer('x') r")).rows[0].r).toBe(false);
+      await c.query("select record_login_failure('yetki-testi')");
+      expect((await c.query("select login_blocked('yetki-testi') b")).rows[0].b).toBe(false);
+    });
+  });
+});
+
+describe("fonksiyon güvenliği", () => {
+  it("public şemasındaki her fonksiyonun search_path'i boş olarak ayarlı", async () => {
+    const rows = await q<{ proname: string; proconfig: string[] | null }>(
+      `select p.proname, p.proconfig
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'`,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    const bad = rows.filter((r) => !r.proconfig?.includes('search_path=""')).map((r) => r.proname);
+    expect(bad).toEqual([]);
   });
 });

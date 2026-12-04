@@ -12,6 +12,8 @@ export type Role = "reviewer" | "admin";
 export interface SessionPayload {
   role: Role;
   name: string;
+  /** Karar yetkilisi ismiyle, yetkili şifresi doğrulanarak açılmış oturum */
+  authority?: boolean;
 }
 
 function key(secret: string) {
@@ -19,7 +21,7 @@ function key(secret: string) {
 }
 
 export async function signSession(payload: SessionPayload, secret: string, maxAgeSec: number): Promise<string> {
-  return new SignJWT({ role: payload.role, name: payload.name })
+  return new SignJWT({ role: payload.role, name: payload.name, ...(payload.authority ? { authority: true } : {}) })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(Math.floor(Date.now() / 1000) + maxAgeSec)
@@ -35,7 +37,7 @@ export async function verifySession(
   try {
     const { payload } = await jwtVerify(token, key(secret), { algorithms: ["HS256"] });
     if (payload.role !== role || typeof payload.name !== "string" || !payload.name) return null;
-    return { role, name: payload.name };
+    return { role, name: payload.name, authority: payload.authority === true };
   } catch {
     return null;
   }

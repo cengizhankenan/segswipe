@@ -71,6 +71,7 @@ alter table public.assignments enable row level security;
 create or replace function public._refresh_vote_count(p_sample_id bigint)
 returns integer
 language sql
+set search_path = ''
 as $$
   update public.samples s
      set vote_count = (select count(*) from public.votes v where v.sample_id = s.id)
@@ -107,6 +108,7 @@ create or replace function public.claim_samples(
 )
 returns setof public.samples
 language plpgsql
+set search_path = ''
 as $$
 declare
   v_cutoff timestamptz := now() - make_interval(secs => p_lock_seconds);
@@ -170,6 +172,7 @@ create or replace function public.cast_vote(
 )
 returns public.votes
 language plpgsql
+set search_path = ''
 as $$
 declare
   v_vote public.votes;
@@ -205,6 +208,7 @@ $$;
 create or replace function public.undo_last_vote(p_reviewer text)
 returns setof public.samples
 language plpgsql
+set search_path = ''
 as $$
 declare
   v_sample_id bigint;
@@ -237,6 +241,7 @@ $$;
 create or replace function public.release_assignments(p_reviewer text)
 returns void
 language sql
+set search_path = ''
 as $$
   delete from public.assignments where reviewer = p_reviewer;
 $$;
@@ -254,6 +259,7 @@ returns table (
 )
 language sql
 stable
+set search_path = ''
 as $$
   select
     (select count(*) from public.votes where reviewer = p_reviewer),
@@ -279,6 +285,7 @@ returns table (
 )
 language sql
 stable
+set search_path = ''
 as $$
   select reviewer,
          count(*),
@@ -325,6 +332,7 @@ returns table (
 )
 language sql
 stable
+set search_path = ''
 as $$
   with agg as (
     select s.id, s.image_path, s.mask_path, s.split, s.sequence, s.final_label,
@@ -369,6 +377,7 @@ create or replace function public.status_counts(p_required integer default 2)
 returns table (status text, decision text, n bigint)
 language sql
 stable
+set search_path = ''
 as $$
   select status, decision, count(*)
     from public.sample_results(p_required, null)
@@ -383,6 +392,7 @@ $$;
 create or replace function public.set_final_label(p_sample_id bigint, p_label text, p_by text)
 returns void
 language plpgsql
+set search_path = ''
 as $$
 begin
   if p_label is not null and p_label not in ('good', 'bad', 'unsure') then
@@ -399,6 +409,7 @@ $$;
 create or replace function public.reset_sample(p_sample_id bigint)
 returns void
 language plpgsql
+set search_path = ''
 as $$
 begin
   perform 1 from public.samples where id = p_sample_id for update;
@@ -474,6 +485,7 @@ alter table public.datasets enable row level security;
 create or replace function public.archive_current_dataset(p_required integer default 2)
 returns integer
 language plpgsql
+set search_path = ''
 as $$
 declare
   v_id integer;
@@ -519,9 +531,22 @@ create table if not exists public.authority_reviewers (
 );
 alter table public.authority_reviewers enable row level security;
 
+-- Giriş: bu isimlerle oturum açmak ekip şifresine ek olarak yetkili şifresi ister.
+-- Karşılaştırma trigger'dakiyle birebir aynı olmalı (lower = lower), yoksa büyük/küçük harf
+-- oynanarak yetkili ismiyle şifresiz girilebilir.
+create or replace function public.is_authority_reviewer(p_name text)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (select 1 from public.authority_reviewers a where lower(a.reviewer) = lower(p_name));
+$$;
+
 create or replace function public._apply_authority_vote(p_sample_id bigint)
 returns void
 language plpgsql
+set search_path = ''
 as $$
 declare
   v_label text;
@@ -551,6 +576,7 @@ $$;
 create or replace function public._votes_authority_trg()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   perform public._apply_authority_vote(coalesce(new.sample_id, old.sample_id));
@@ -567,12 +593,82 @@ do $$
 begin
   revoke all on function public._apply_authority_vote(bigint) from public;
   revoke all on function public._votes_authority_trg() from public;
+  revoke all on function public.is_authority_reviewer(text) from public;
   if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on function public._apply_authority_vote(bigint) from anon, authenticated;
+    revoke all on function public._votes_authority_trg() from anon, authenticated;
+    revoke all on function public.is_authority_reviewer(text) from anon, authenticated;
     revoke all on public.authority_reviewers from anon, authenticated;
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant all on public.authority_reviewers to service_role;
     grant execute on function public._apply_authority_vote(bigint) to service_role;
+    grant execute on function public.is_authority_reviewer(text) to service_role;
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Giriş denemesi sınırı: yanlış şifre denemeleri "<kapsam>:<ip>" anahtarıyla kaydedilir
+-- (kapsam: team / authority / admin). Son 15 dakikada 10 hatalı deneme olan anahtar
+-- engellenir. Sunucusuz ortamda örnekler arası ortak sayaç gerektiği için veritabanında.
+-- ---------------------------------------------------------------------
+create table if not exists public.login_failures (
+  id   bigint generated always as identity primary key,
+  key  text not null,
+  at   timestamptz not null default now()
+);
+create index if not exists login_failures_key_at_idx on public.login_failures (key, at);
+alter table public.login_failures enable row level security;
+
+create or replace function public.login_blocked(
+  p_key            text,
+  p_max            integer default 10,
+  p_window_seconds integer default 900
+)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select count(*) >= p_max
+    from public.login_failures f
+   where f.key = p_key
+     and f.at > now() - make_interval(secs => p_window_seconds);
+$$;
+
+-- Hatalı denemeyi kaydet; 1 günden eski kayıtları temizle (tablo hep küçük kalır).
+create or replace function public.record_login_failure(p_key text)
+returns void
+language sql
+set search_path = ''
+as $$
+  insert into public.login_failures (key) values (p_key);
+  delete from public.login_failures f where f.at < now() - interval '1 day';
+$$;
+
+do $$
+declare
+  fn text;
+begin
+  foreach fn in array array[
+    'public.login_blocked(text, integer, integer)',
+    'public.record_login_failure(text)'
+  ] loop
+    execute format('revoke all on function %s from public', fn);
+    if exists (select 1 from pg_roles where rolname = 'anon') then
+      execute format('revoke all on function %s from anon, authenticated', fn);
+    end if;
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+      execute format('grant execute on function %s to service_role', fn);
+    end if;
+  end loop;
+
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on public.login_failures from anon, authenticated;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant all on public.login_failures to service_role;
   end if;
 end;
 $$;

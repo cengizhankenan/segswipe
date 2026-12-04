@@ -94,6 +94,8 @@ Bu adım şunları kurar:
 
 Dosya tekrar çalıştırılabilir; şemayı güncellemen gerekirse aynı adımı yinelemen yeterli.
 
+> **Güncelleme yaptıysan:** uygulamanın yeni sürümü şemaya yeni fonksiyonlar ekleyebilir (ör. giriş denemesi sınırı, yetkili kontrolü). Kodu yayınladıktan sonra `schema.sql`'i **tekrar çalıştır**; çalıştırılana kadar bu özellikler devre dışı kalır.
+
 > **Kontrol:** Sol menü → **Storage**'da `dataset` bucket'ı görünmeli ve "Public" **olmamalı**.
 
 ## 5. Anahtarları al ve `.env.local` dosyasını yaz
@@ -113,6 +115,7 @@ SUPABASE_SERVICE_ROLE_KEY=sb_secret_...      # GİZLİ — kimseyle paylaşma
 SUPABASE_BUCKET=dataset
 TEAM_PASSWORD=ekibe-verecegin-sifre
 ADMIN_PASSWORD=sadece-senin-bilecegin-sifre
+AUTHORITY_PASSWORD=                           # karar yetkilisi şifresi (boşsa ADMIN_PASSWORD)
 SESSION_SECRET=...                            # aşağıdaki komutla üret
 REQUIRED_VOTES=2                              # her örneğe kaç kişi baksın (1 veya 2)
 LOCK_SECONDS=120                              # bir örnek bir kişiye kaç saniye kilitli kalsın
@@ -120,6 +123,8 @@ EXPECTED_SAMPLES=20329                        # toplam örnek sayısı (aşağı
 ```
 
 `EXPECTED_SAMPLES`: bütün örnekler ayıklanınca ekranda konfetili bir kutlama çıkar. Yükleme yarım kalmışken ekip yüklenenleri bitirirse kutlama erken patlamasın diye beklenen toplam örnek sayısını buraya yaz (bilmiyorsan `0` bırak).
+
+`AUTHORITY_PASSWORD`: karar yetkilisi isimleriyle (bkz. [10. adım](#10-yönetim-sayfası-admin)) giriş yapmak için ekip şifresine ek olarak sorulan şifre. Boş bırakılırsa `ADMIN_PASSWORD` kullanılır.
 
 `SESSION_SECRET` için rastgele bir değer üret:
 
@@ -197,7 +202,7 @@ Diğer seçenekler:
    `.env.local`, `fake_dataset/` ve `scripts/.venv/` `.gitignore`'da olduğu için gönderilmez.
 2. https://vercel.com → **Add New… → Project** → GitHub reposunu seç → **Import**.
 3. **Framework Preset:** Next.js (otomatik seçilir). Diğer ayarlara dokunma.
-4. **Environment Variables** bölümüne `.env.local` dosyasındaki **8 değişkenin hepsini** tek tek ekle.
+4. **Environment Variables** bölümüne `.env.local` dosyasındaki değişkenlerin hepsini tek tek ekle (`AUTHORITY_PASSWORD` boş kalabilir).
 5. **Deploy**'a bas ve 1–2 dakika bekle. `https://segswipe-xxx.vercel.app` gibi bir adres alacaksın.
 6. *(Önerilir)* **Settings → Functions → Function Region**'ı Supabase ile aynı bölgeye al (Frankfurt için `fra1`), sonra **Deployments → … → Redeploy**. Böylece her kaydırma daha hızlı olur.
 
@@ -260,6 +265,14 @@ Ekibe **site adresini** ve **ekip şifresini** gönder. Her kişi:
 | `disputed` | Oylar birbirini tutmuyor | boş: admin'in bakması lazım |
 | `partial` | 2 oylu modda henüz tek oy var | şimdilik o oy |
 | `pending` | Hiç oy yok | boş |
+
+**Karar yetkilileri.** `authority_reviewers` tablosundaki isimlerin oyu başka bir oyla çeliştiğinde örnek anlaşmazlığa düşmez; yetkilinin oyu admin kararı olarak yazılır (`final_by = oy:<isim>`). Admin sayfasından verilen kararlar ezilmez. Supabase SQL Editor'da eklemek için:
+
+```sql
+insert into public.authority_reviewers (reviewer) values ('ayşe') on conflict do nothing;
+```
+
+İsimler büyük/küçük harf duyarsız karşılaştırılır. Bu isimlerle giriş yapmak ekip şifresine ek olarak **yetkili şifresi** (`AUTHORITY_PASSWORD`, boşsa `ADMIN_PASSWORD`) ister; böylece ekip şifresini bilen biri yetkili ismini yazarak karar veremez. Bir isim sonradan listeye eklenirse o isimle açık oturumlar en geç 1 dakika içinde kapanır ve yetkili şifresiyle tekrar giriş gerekir.
 
 ## 11. Sonuçları al: `export_results.py`
 
@@ -360,6 +373,8 @@ Bitince: `npm run db:stop`.
 | Yükleme `HTTP 413` veriyor | Supabase → Storage → Settings'te dosya boyutu sınırını kontrol et |
 | "Şu an sana verilecek örnek yok" ama kalan sayısı 0 değil | Kalan örnekler başkalarının ekranında kilitli ya da onların oyunu bekliyor; sayfa 20 saniyede bir kendiliğinden tekrar bakar |
 | Aynı kişi iki farklı isimle görünüyor ("Ali" / "ali") | İsimler birebir karşılaştırılır. Herkese aynı yazmasını söyle; giriş ekranındaki isim listesinden seçmek en kolayı |
+| Girişte "Çok fazla hatalı deneme" | Aynı IP'den 15 dakikada 10 yanlış şifre girilmiş; 15 dakika bekle. Hemen açmak için SQL Editor'da `delete from public.login_failures;` |
+| Yetkili isimle girişte "yetkili şifresi" soruluyor | Beklenen davranış: `AUTHORITY_PASSWORD` (boşsa `ADMIN_PASSWORD`) gir |
 | Supabase projesi "paused" | Ücretsiz projeler 1 hafta hiç kullanılmazsa durdurulur; panelden **Restore** et |
 
 ## 14. Teknik notlar
@@ -383,8 +398,12 @@ Aynı örneğe gelen eşzamanlı oylar satır kilidiyle sıraya girer.
 - Tüm tablolarda RLS açık ve `anon`/`authenticated` için hiçbir politika yok. Fonksiyonların `EXECUTE` yetkisi de bu rollerden alınmış. Yani anon anahtarı sızsa bile hiçbir şey okunamaz.
 - Gizli anahtar `server-only` modülünde durur ve istemci paketine girmesi derleme anında engellenir.
 - Oturum, `SESSION_SECRET` ile imzalanmış (HS256) `httpOnly` bir cookie'dir. Ekip ve admin cookie'leri ayrıdır.
-- Durum değiştiren isteklerde `Origin` kontrol edilir.
-- Yanlış şifre denemeleri yavaşlatılır.
+- Durum değiştiren isteklerde `Origin` ve `Sec-Fetch-Site` kontrol edilir.
+- Yanlış şifre denemeleri yavaşlatılır ve sayılır: aynı IP'den 15 dakikada 10 hatalı deneme olursa (ekip, yetkili ve admin şifresi ayrı ayrı) giriş 15 dakika kapanır. Sayaç veritabanında (`login_failures`) tutulduğu için tüm Vercel örneklerinde ortaktır.
+- Karar yetkilisi isimleri ayrı bir şifreyle korunur (bkz. [10. adım](#10-yönetim-sayfası-admin)).
+- Sunucu hataları (5xx) istemciye sadece "Sunucu hatası" olarak döner; ayrıntı Vercel loglarındadır.
+- Tüm sayfalarda güvenlik başlıkları gönderilir ([`next.config.ts`](next.config.ts)): Content-Security-Policy (görseller sadece Supabase ve kutlama GIF'i için Tenor'dan), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS. CSP derleme anında üretilir; Supabase özel bir alan adındaysa `SUPABASE_URL` derlemede tanımlı olmalı.
+- Tüm Postgres fonksiyonları `search_path = ''` ile çalışır (Supabase linter uyarısı yok).
 
 **Proje yapısı**
 

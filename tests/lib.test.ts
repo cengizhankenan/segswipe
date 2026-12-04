@@ -42,10 +42,18 @@ describe("session", () => {
   const secret = "test-secret-1234567890";
   it("imzalı cookie doğrulanır, rol karışmaz, kurcalanan reddedilir", async () => {
     const t = await signSession({ role: "reviewer", name: "Ayşe" }, secret, 60);
-    expect(await verifySession(t, secret, "reviewer")).toEqual({ role: "reviewer", name: "Ayşe" });
+    expect(await verifySession(t, secret, "reviewer")).toEqual({ role: "reviewer", name: "Ayşe", authority: false });
     expect(await verifySession(t, secret, "admin")).toBeNull();
     expect(await verifySession(t, "baska-secret-1234567890", "reviewer")).toBeNull();
     expect(await verifySession(t.slice(0, -2) + "xx", secret, "reviewer")).toBeNull();
+  });
+  it("authority: true ile imzalanan oturum authority true olarak doğrulanır", async () => {
+    const t = await signSession({ role: "reviewer", name: "Cengizhan", authority: true }, secret, 60);
+    expect(await verifySession(t, secret, "reviewer")).toEqual({ role: "reviewer", name: "Cengizhan", authority: true });
+  });
+  it("authority claim'i olmayan token authority false olarak doğrulanır", async () => {
+    const t = await signSession({ role: "reviewer", name: "Ali" }, secret, 60);
+    expect((await verifySession(t, secret, "reviewer"))?.authority).toBe(false);
   });
   it("şifre karşılaştırma ve isim normalizasyonu", () => {
     expect(passwordMatches("abc", "abc")).toBe(true);
