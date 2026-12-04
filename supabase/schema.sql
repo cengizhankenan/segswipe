@@ -452,6 +452,63 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
+-- datasets: yüklenen her veri setinin kaydı (sıralama geçmişi).
+-- ended_at boş olan satır şu anki (canlı) settir; sıralaması votes'tan anlık hesaplanır.
+-- Bir set bitince archive_current_dataset() sıralamayı ve sayıları leaderboard'a dondurur,
+-- böylece veri silinip yeni set yüklendikten sonra da eski liderler görüntülenebilir.
+-- ---------------------------------------------------------------------
+create table if not exists public.datasets (
+  id                 integer primary key,          -- 1, 2, 3 … (veri seti numarası)
+  name               text not null,
+  started_at         timestamptz not null default now(),
+  ended_at           timestamptz,                  -- null = şu anki set
+  total_samples      integer,
+  completed_samples  integer,
+  total_votes        integer,
+  leaderboard        jsonb                         -- [{reviewer,total,good,bad,unsure,last_vote}]
+);
+create unique index if not exists datasets_one_current on public.datasets ((true)) where ended_at is null;
+alter table public.datasets enable row level security;
+
+-- Şu anki seti dondurur (sıralama + sayılar) ve kapatır. Veriyi SİLMEZ; wipe_dataset.py silmeden önce çağırır.
+create or replace function public.archive_current_dataset(p_required integer default 2)
+returns integer
+language plpgsql
+as $$
+declare
+  v_id integer;
+begin
+  select id into v_id from public.datasets where ended_at is null for update;
+  if v_id is null then
+    return null;
+  end if;
+  update public.datasets d set
+    ended_at          = now(),
+    total_samples     = (select count(*) from public.samples),
+    completed_samples = (select count(*) from public.samples where final_label is not null or vote_count >= p_required),
+    total_votes       = (select count(*) from public.votes),
+    leaderboard       = coalesce((select jsonb_agg(to_jsonb(r) order by r.total desc, r.reviewer)
+                                    from public.reviewer_stats() r), '[]'::jsonb)
+  where d.id = v_id;
+  return v_id;
+end;
+$$;
+
+do $$
+begin
+  revoke all on function public.archive_current_dataset(integer) from public;
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on function public.archive_current_dataset(integer) from anon, authenticated;
+    revoke all on public.datasets from anon, authenticated;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.archive_current_dataset(integer) to service_role;
+    grant all on public.datasets to service_role;
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- Storage: private bucket (sadece Supabase'de; düz Postgres'te atlanır)
 -- ---------------------------------------------------------------------
 do $$

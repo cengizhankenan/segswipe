@@ -286,6 +286,20 @@ scripts/.venv/bin/python scripts/export_results.py --out results --data-dir ~/De
 - `--mode symlink|copy` verilirse: `results/<karar>/images|labels|masks/...` (YOLO düzeninde).
 - `--strict`: tek oyu olan örnekleri "karar verilmemiş" (pending) sayar.
 
+### Yeni veri setine geçiş ve sıralama geçmişi
+
+Her veri seti `datasets` tablosunda bir satırdır. `ended_at` boş olan satır şu anki settir ve sıralaması canlıdır. Biten setlerin sıralaması donmuş olarak saklanır ve sıralama panelindeki **Veri seti** seçicisinden görüntülenir.
+
+```bash
+python3 scripts/durum.py                                    # ilerleme özeti
+python3 scripts/export_results.py --out yedek_<tarih>       # 1) sonuçları yedekle
+python3 scripts/wipe_dataset.py                             # 2) ne silineceğini gör
+python3 scripts/wipe_dataset.py --evet --yeni-ad "Set 3 — ..."   # 3) sıralamayı arşivle, sil, yeni seti aç
+python3 scripts/upload_dataset.py --data-dir <yeni çıktı> --list egitim.txt:train   # 4) yeni veriyi yükle
+```
+
+`wipe_dataset.py` silmeden önce `archive_current_dataset()` ile sıralamayı ve sayıları dondurur. Şemayı eski bir kurulumda güncellemek için `datasets` bölümünü SQL Editor'da çalıştır.
+
 ## 12. Supabase hesabı olmadan yerelde deneme ve testler
 
 Docker kuruluysa Supabase'in bir kopyası kendi bilgisayarında çalışabilir:

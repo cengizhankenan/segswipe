@@ -293,6 +293,43 @@ describe("progress", () => {
   });
 });
 
+describe("archive_current_dataset", () => {
+  beforeEach(async () => {
+    await seed(5);
+    await q("truncate datasets");
+  });
+
+  it("şu anki setin sıralamasını ve sayılarını dondurur, seti kapatır", async () => {
+    await q("insert into datasets (id, name) values (1, 'Set 1')");
+    for (const id of [1, 2, 3]) await vote(id, "ali", "good");
+    await vote(1, "ayse", "good");
+    await vote(2, "ayse", "bad");
+    const [{ archive_current_dataset: id }] = await q<{ archive_current_dataset: number }>(
+      "select archive_current_dataset(2)",
+    );
+    expect(id).toBe(1);
+    const [d] = await q<Record<string, unknown>>("select * from datasets where id = 1");
+    expect(d.ended_at).not.toBeNull();
+    expect(d.total_samples).toBe(5);
+    expect(d.total_votes).toBe(5);
+    expect(d.completed_samples).toBe(2); // 1 ve 2 numaralı örnekler 2 oy aldı
+    const lb = d.leaderboard as { reviewer: string; total: number; good: number; bad: number }[];
+    expect(lb.map((r) => [r.reviewer, r.total, r.good, r.bad])).toEqual([
+      ["ali", 3, 3, 0],
+      ["ayse", 2, 1, 1],
+    ]);
+    // oylara dokunmaz
+    expect((await q("select * from votes")).length).toBe(5);
+  });
+
+  it("açık set yoksa null döner; aynı anda iki açık set olamaz", async () => {
+    const [r] = await q<{ archive_current_dataset: number | null }>("select archive_current_dataset(2)");
+    expect(r.archive_current_dataset).toBeNull();
+    await q("insert into datasets (id, name) values (1, 'Set 1')");
+    await expect(q("insert into datasets (id, name) values (2, 'Set 2')")).rejects.toThrow();
+  });
+});
+
 describe("yetkiler (anon anahtarı sızsa bile)", () => {
   it("anon rolü tabloları okuyamaz ve fonksiyonları çağıramaz", async () => {
     const c = await pool.connect();
@@ -308,6 +345,25 @@ describe("yetkiler (anon anahtarı sızsa bile)", () => {
       await c.query("begin");
       await c.query("set local role authenticated");
       await expect(c.query("select * from cast_vote(1, 'x', 'good')")).rejects.toThrow(/permission denied/);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  });
+
+  it("anon rolü datasets tablosunu okuyamaz ve arşivleyemez", async () => {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query("set local role anon");
+      await expect(c.query("select * from datasets")).rejects.toThrow();
+    } finally {
+      await c.query("rollback");
+    }
+    try {
+      await c.query("begin");
+      await c.query("set local role anon");
+      await expect(c.query("select archive_current_dataset(2)")).rejects.toThrow();
     } finally {
       await c.query("rollback");
       c.release();
