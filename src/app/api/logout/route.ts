@@ -4,7 +4,8 @@ import { db } from "@/lib/supabase";
 
 export async function POST(req: Request) {
   if (!sameOrigin(req)) return jsonError("Geçersiz kaynak", 403);
-  const name = await currentReviewer();
+  // Yetkili kontrolü hata verse bile cookie her durumda silinsin
+  const name = await currentReviewer().catch(() => null);
   if (name) {
     // Kilitleri bırak ki bu örnekler hemen başkasına verilebilsin
     await db().rpc("release_assignments", { p_reviewer: name });

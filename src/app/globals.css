@@ -991,6 +991,25 @@ kbd {
   cursor: pointer;
   padding: 4px 6px;
 }
+.lb-archived::before {
+  background: var(--text-2);
+  animation: none;
+}
+.lb-dataset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lb-dataset select {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+}
 .lb-team {
   background: var(--surface-2);
   border: 1px solid var(--border);

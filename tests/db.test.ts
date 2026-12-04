@@ -56,6 +56,8 @@ beforeAll(async () => {
   for (const role of ["anon", "authenticated", "service_role"]) {
     await admin.query(`do $$ begin create role ${role} nologin; exception when duplicate_object then null; end $$`);
   }
+  // Supabase'de service_role BYPASSRLS'lidir; düz Postgres'te de aynısı olsun (RLS'li tablolar için)
+  await admin.query("alter role service_role bypassrls");
   await admin.end();
 
   pool = new Pool({ connectionString: dbUrl(DB_NAME), max: 30 });
@@ -293,6 +295,90 @@ describe("progress", () => {
   });
 });
 
+describe("archive_current_dataset", () => {
+  beforeEach(async () => {
+    await seed(5);
+    await q("truncate datasets");
+  });
+
+  it("şu anki setin sıralamasını ve sayılarını dondurur, seti kapatır", async () => {
+    await q("insert into datasets (id, name) values (1, 'Set 1')");
+    for (const id of [1, 2, 3]) await vote(id, "ali", "good");
+    await vote(1, "ayse", "good");
+    await vote(2, "ayse", "bad");
+    const [{ archive_current_dataset: id }] = await q<{ archive_current_dataset: number }>(
+      "select archive_current_dataset(2)",
+    );
+    expect(id).toBe(1);
+    const [d] = await q<Record<string, unknown>>("select * from datasets where id = 1");
+    expect(d.ended_at).not.toBeNull();
+    expect(d.total_samples).toBe(5);
+    expect(d.total_votes).toBe(5);
+    expect(d.completed_samples).toBe(2); // 1 ve 2 numaralı örnekler 2 oy aldı
+    const lb = d.leaderboard as { reviewer: string; total: number; good: number; bad: number }[];
+    expect(lb.map((r) => [r.reviewer, r.total, r.good, r.bad])).toEqual([
+      ["ali", 3, 3, 0],
+      ["ayse", 2, 1, 1],
+    ]);
+    // oylara dokunmaz
+    expect((await q("select * from votes")).length).toBe(5);
+  });
+
+  it("açık set yoksa null döner; aynı anda iki açık set olamaz", async () => {
+    const [r] = await q<{ archive_current_dataset: number | null }>("select archive_current_dataset(2)");
+    expect(r.archive_current_dataset).toBeNull();
+    await q("insert into datasets (id, name) values (1, 'Set 1')");
+    await expect(q("insert into datasets (id, name) values (2, 'Set 2')")).rejects.toThrow();
+  });
+});
+
+describe("karar yetkilileri", () => {
+  beforeEach(async () => {
+    await seed(3);
+    await q("truncate authority_reviewers");
+    await q("insert into authority_reviewers values ('cengizhan')");
+  });
+  const final = async (id: number) =>
+    (await q<{ final_label: string | null; final_by: string | null }>(
+      "select final_label, final_by from samples where id = $1", [id]))[0];
+
+  it("yetkilinin oyu çelişirse admin kararı olur (önce ya da sonra oy versin)", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "bad");
+    expect(await final(1)).toEqual({ final_label: "good", final_by: "oy:cengizhan" });
+    await vote(2, "ali", "bad");
+    await vote(2, "Cengizhan", "unsure"); // büyük/küçük harf fark etmez
+    expect(await final(2)).toEqual({ final_label: "unsure", final_by: "oy:Cengizhan" });
+  });
+
+  it("oylar uyuşursa ya da yetkili oy vermediyse karar yazılmaz", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "good");
+    await vote(2, "ali", "good");
+    await vote(2, "ayse", "bad");
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+    expect(await final(2)).toEqual({ final_label: null, final_by: null });
+  });
+
+  it("yetkili oyunu değiştirir ya da geri alırsa karar güncellenir", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "bad");
+    await vote(1, "cengizhan", "bad"); // artık uyuşuyor
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+    await vote(1, "cengizhan", "good");
+    expect((await final(1)).final_label).toBe("good");
+    await q("select * from undo_last_vote('cengizhan')");
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+  });
+
+  it("admin sayfası kararını ezmez", async () => {
+    await q("select set_final_label(1, 'bad', 'admin')");
+    await vote(1, "ali", "bad");
+    await vote(1, "cengizhan", "good");
+    expect(await final(1)).toEqual({ final_label: "bad", final_by: "admin" });
+  });
+});
+
 describe("yetkiler (anon anahtarı sızsa bile)", () => {
   it("anon rolü tabloları okuyamaz ve fonksiyonları çağıramaz", async () => {
     const c = await pool.connect();
@@ -314,6 +400,25 @@ describe("yetkiler (anon anahtarı sızsa bile)", () => {
     }
   });
 
+  it("anon rolü datasets tablosunu okuyamaz ve arşivleyemez", async () => {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query("set local role anon");
+      await expect(c.query("select * from datasets")).rejects.toThrow();
+    } finally {
+      await c.query("rollback");
+    }
+    try {
+      await c.query("begin");
+      await c.query("set local role anon");
+      await expect(c.query("select archive_current_dataset(2)")).rejects.toThrow();
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  });
+
   it("service_role fonksiyonları çağırabilir", async () => {
     await seed(1);
     const c = await pool.connect();
@@ -326,5 +431,126 @@ describe("yetkiler (anon anahtarı sızsa bile)", () => {
       await c.query("rollback");
       c.release();
     }
+  });
+});
+
+describe("is_authority_reviewer", () => {
+  beforeEach(async () => {
+    await q("truncate authority_reviewers");
+    await q("insert into authority_reviewers values ('cengizhan')");
+  });
+  const check = async (name: string) =>
+    (await q<{ r: boolean }>("select is_authority_reviewer($1) r", [name]))[0].r;
+
+  it("listedeki isim için (birebir ya da farklı harf büyüklüğüyle) true döner", async () => {
+    expect(await check("cengizhan")).toBe(true);
+    expect(await check("Cengizhan")).toBe(true);
+    expect(await check("CENGIZHAN")).toBe(true);
+  });
+
+  it("listede olmayan isim için false döner", async () => {
+    expect(await check("ali")).toBe(false);
+    expect(await check("cengizhan ")).toBe(false);
+    expect(await check("")).toBe(false);
+  });
+});
+
+describe("login_blocked / record_login_failure", () => {
+  beforeEach(() => q("truncate login_failures"));
+  const blocked = async (key: string) => (await q<{ b: boolean }>("select login_blocked($1) b", [key]))[0].b;
+  const fail = (key: string, n = 1) =>
+    Promise.all(Array.from({ length: n }, () => q("select record_login_failure($1)", [key])));
+
+  it("9 hatalı denemede engellenmez, 10'da engellenir", async () => {
+    await fail("team:1.2.3.4", 9);
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4");
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+  });
+
+  it("anahtarlar birbirinden bağımsızdır", async () => {
+    await fail("team:1.2.3.4", 10);
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+    expect(await blocked("admin:1.2.3.4")).toBe(false);
+    expect(await blocked("team:5.6.7.8")).toBe(false);
+  });
+
+  it("pencereden eski hatalar sayılmaz", async () => {
+    await q(
+      "insert into login_failures (key, at) select 'team:1.2.3.4', now() - interval '20 minutes' from generate_series(1, 10)",
+    );
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4", 9);
+    expect(await blocked("team:1.2.3.4")).toBe(false);
+    await fail("team:1.2.3.4");
+    expect(await blocked("team:1.2.3.4")).toBe(true);
+  });
+
+  it("p_max ve p_window_seconds parametreleri uygulanır", async () => {
+    await fail("team:1.2.3.4", 3);
+    const [a] = await q<{ b: boolean }>("select login_blocked('team:1.2.3.4', 3) b");
+    expect(a.b).toBe(true);
+    await q("update login_failures set at = now() - interval '2 minutes'");
+    const [b] = await q<{ b: boolean }>("select login_blocked('team:1.2.3.4', 3, 60) b");
+    expect(b.b).toBe(false);
+  });
+
+  it("record_login_failure 1 günden eski kayıtları siler", async () => {
+    await q("insert into login_failures (key, at) values ('eski', now() - interval '2 days')");
+    await q("insert into login_failures (key, at) values ('yarim', now() - interval '2 hours')");
+    await fail("yeni");
+    const keys = (await q<{ key: string }>("select key from login_failures order by key")).map((r) => r.key);
+    expect(keys).toEqual(["yarim", "yeni"]);
+  });
+});
+
+describe("yetkiler: giriş sınırı ve yetkili fonksiyonları", () => {
+  async function asRole<T>(role: string, fn: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query(`set local role ${role}`);
+      return await fn(c);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  }
+
+  it("anon rolü login_failures tablosunu okuyamaz", async () => {
+    await asRole("anon", async (c) => {
+      await expect(c.query("select * from login_failures")).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  it.each([
+    ["is_authority_reviewer('x')"],
+    ["login_blocked('x')"],
+    ["record_login_failure('x')"],
+  ])("anon rolü %s çağıramaz", async (call) => {
+    await asRole("anon", async (c) => {
+      await expect(c.query(`select ${call}`)).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  it("service_role bu fonksiyonları çağırabilir", async () => {
+    await asRole("service_role", async (c) => {
+      expect((await c.query("select is_authority_reviewer('x') r")).rows[0].r).toBe(false);
+      await c.query("select record_login_failure('yetki-testi')");
+      expect((await c.query("select login_blocked('yetki-testi') b")).rows[0].b).toBe(false);
+    });
+  });
+});
+
+describe("fonksiyon güvenliği", () => {
+  it("public şemasındaki her fonksiyonun search_path'i boş olarak ayarlı", async () => {
+    const rows = await q<{ proname: string; proconfig: string[] | null }>(
+      `select p.proname, p.proconfig
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'`,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    const bad = rows.filter((r) => !r.proconfig?.includes('search_path=""')).map((r) => r.proname);
+    expect(bad).toEqual([]);
   });
 });

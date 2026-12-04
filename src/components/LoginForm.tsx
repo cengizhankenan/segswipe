@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 
 export function LoginForm() {
   const [step, setStep] = useState<"password" | "name">("password");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [names, setNames] = useState<string[]>([]);
+  // Karar yetkilisi ismi seçildiyse yetkili şifresi de sorulur
+  const [authorityName, setAuthorityName] = useState<string | null>(null);
+  const [authorityPassword, setAuthorityPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,14 +33,21 @@ export function LoginForm() {
     }
   }
 
-  async function submitName(chosen: string) {
+  async function submitName(chosen: string, authPassword?: string) {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ name: string }>("/api/login", { password, name: chosen });
+      const r = await api<{ name: string }>(
+        "/api/login",
+        authPassword === undefined ? { password, name: chosen } : { password, name: chosen, authorityPassword: authPassword },
+      );
       localStorage.setItem("segswipe.name", r.name);
       window.location.href = "/";
     } catch (err) {
+      if (err instanceof ApiError && err.code === "authority_required") {
+        setName(chosen);
+        setAuthorityName(chosen);
+      }
       setError((err as Error).message);
       setBusy(false);
     }
@@ -66,6 +76,44 @@ export function LoginForm() {
             </label>
             <button className="btn primary" disabled={busy || !password}>
               Devam
+            </button>
+          </form>
+        ) : authorityName !== null ? (
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitName(authorityName, authorityPassword);
+            }}
+          >
+            <p className="muted small">
+              <b>{authorityName}</b> karar yetkilisi; bu isimle girmek için yetkili şifresi gerekir.
+            </p>
+            <label>
+              Yetkili şifresi
+              <input
+                type="password"
+                autoComplete="off"
+                value={authorityPassword}
+                onChange={(e) => setAuthorityPassword(e.target.value)}
+                autoFocus
+                required
+              />
+            </label>
+            <button className="btn primary" disabled={busy || !authorityPassword}>
+              Giriş
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={busy}
+              onClick={() => {
+                setAuthorityName(null);
+                setAuthorityPassword("");
+                setError(null);
+              }}
+            >
+              Başka isim seç
             </button>
           </form>
         ) : (
