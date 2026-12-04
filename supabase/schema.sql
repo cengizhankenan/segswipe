@@ -509,6 +509,75 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
+-- Karar yetkilileri: bu listedeki kişilerin oyu başka bir oyla çeliştiğinde örnek anlaşmazlığa
+-- düşmez; yetkilinin oyu admin kararı olarak yazılır (final_by = 'oy:<isim>'). Oylar uyuşuyorsa
+-- normal "agreed" kalır. Yetkili oyunu geri alır/değiştirirse karar da güncellenir.
+-- Admin sayfasından verilen kararlar (final_by = 'admin') hiçbir zaman ezilmez.
+-- ---------------------------------------------------------------------
+create table if not exists public.authority_reviewers (
+  reviewer text primary key        -- küçük harfle karşılaştırılır
+);
+alter table public.authority_reviewers enable row level security;
+
+create or replace function public._apply_authority_vote(p_sample_id bigint)
+returns void
+language plpgsql
+as $$
+declare
+  v_label text;
+  v_by    text;
+begin
+  select v.label, 'oy:' || v.reviewer into v_label, v_by
+    from public.votes v
+    join public.authority_reviewers a on lower(a.reviewer) = lower(v.reviewer)
+   where v.sample_id = p_sample_id
+   order by v.updated_at desc
+   limit 1;
+  if v_label is not null and exists (
+       select 1 from public.votes where sample_id = p_sample_id and label <> v_label) then
+    update public.samples
+       set final_label = v_label, final_by = v_by, final_at = now()
+     where id = p_sample_id
+       and (final_label is null or final_by like 'oy:%')
+       and (final_label is distinct from v_label or final_by is distinct from v_by);
+  else
+    update public.samples
+       set final_label = null, final_by = null, final_at = null
+     where id = p_sample_id and final_by like 'oy:%';
+  end if;
+end;
+$$;
+
+create or replace function public._votes_authority_trg()
+returns trigger
+language plpgsql
+as $$
+begin
+  perform public._apply_authority_vote(coalesce(new.sample_id, old.sample_id));
+  return null;
+end;
+$$;
+
+drop trigger if exists votes_authority on public.votes;
+create trigger votes_authority
+  after insert or update or delete on public.votes
+  for each row execute function public._votes_authority_trg();
+
+do $$
+begin
+  revoke all on function public._apply_authority_vote(bigint) from public;
+  revoke all on function public._votes_authority_trg() from public;
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on public.authority_reviewers from anon, authenticated;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant all on public.authority_reviewers to service_role;
+    grant execute on function public._apply_authority_vote(bigint) to service_role;
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- Storage: private bucket (sadece Supabase'de; düz Postgres'te atlanır)
 -- ---------------------------------------------------------------------
 do $$

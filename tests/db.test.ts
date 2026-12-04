@@ -330,6 +330,53 @@ describe("archive_current_dataset", () => {
   });
 });
 
+describe("karar yetkilileri", () => {
+  beforeEach(async () => {
+    await seed(3);
+    await q("truncate authority_reviewers");
+    await q("insert into authority_reviewers values ('cengizhan')");
+  });
+  const final = async (id: number) =>
+    (await q<{ final_label: string | null; final_by: string | null }>(
+      "select final_label, final_by from samples where id = $1", [id]))[0];
+
+  it("yetkilinin oyu çelişirse admin kararı olur (önce ya da sonra oy versin)", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "bad");
+    expect(await final(1)).toEqual({ final_label: "good", final_by: "oy:cengizhan" });
+    await vote(2, "ali", "bad");
+    await vote(2, "Cengizhan", "unsure"); // büyük/küçük harf fark etmez
+    expect(await final(2)).toEqual({ final_label: "unsure", final_by: "oy:Cengizhan" });
+  });
+
+  it("oylar uyuşursa ya da yetkili oy vermediyse karar yazılmaz", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "good");
+    await vote(2, "ali", "good");
+    await vote(2, "ayse", "bad");
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+    expect(await final(2)).toEqual({ final_label: null, final_by: null });
+  });
+
+  it("yetkili oyunu değiştirir ya da geri alırsa karar güncellenir", async () => {
+    await vote(1, "cengizhan", "good");
+    await vote(1, "ali", "bad");
+    await vote(1, "cengizhan", "bad"); // artık uyuşuyor
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+    await vote(1, "cengizhan", "good");
+    expect((await final(1)).final_label).toBe("good");
+    await q("select * from undo_last_vote('cengizhan')");
+    expect(await final(1)).toEqual({ final_label: null, final_by: null });
+  });
+
+  it("admin sayfası kararını ezmez", async () => {
+    await q("select set_final_label(1, 'bad', 'admin')");
+    await vote(1, "ali", "bad");
+    await vote(1, "cengizhan", "good");
+    expect(await final(1)).toEqual({ final_label: "bad", final_by: "admin" });
+  });
+});
+
 describe("yetkiler (anon anahtarı sızsa bile)", () => {
   it("anon rolü tabloları okuyamaz ve fonksiyonları çağıramaz", async () => {
     const c = await pool.connect();
